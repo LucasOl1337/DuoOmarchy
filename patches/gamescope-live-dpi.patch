@@ -1,0 +1,42 @@
+diff --git i/src/wlserver.cpp w/src/wlserver.cpp
+--- i/src/wlserver.cpp
++++ w/src/wlserver.cpp
+@@ -1389,6 +1396,25 @@ static void create_gamescope_control( void )
+ 	wl_global_create( wlserver.display, &gamescope_control_interface, version, NULL, gamescope_control_bind );
+ }
+ 
++static std::atomic<float> g_duoMouseSensitivity{ 0.0f };
++static gamescope::ConCommand cc_duo_mouse_scale( "duo_mouse_scale", "Query or change Duo's relative pointer scale",
++[]( std::span<std::string_view> args )
++{
++	if ( g_libinputSelectedDevices.empty() )
++		return;
++	if ( args.size() == 2 && !args[1].empty() )
++	{
++		std::string value{ args[1] };
++		char *end = nullptr;
++		float scale = strtof( value.c_str(), &end );
++		if ( end != value.c_str() + value.size() || !( scale >= 1.0f / 420.0f && scale <= 420.0f ) )
++			return;
++		g_duoMouseSensitivity.store( scale, std::memory_order_relaxed );
++	}
++	const float scale = g_duoMouseSensitivity.load( std::memory_order_relaxed );
++	console_log.infof( "JOGARDUO_SCALE=%.6f", scale > 0.0f ? scale : g_mouseSensitivity );
++} );
++
+ ////////////////////////
+ // gamescope_private
+ ////////////////////////
+@@ -2754,8 +2780,10 @@ void wlserver_mousemotion( double dx, double dy, uint32_t time )
+ {
+ 	assert( wlserver_is_lock_held() );
+ 
+-	dx *= g_mouseSensitivity;
+-	dy *= g_mouseSensitivity;
++	const float duoScale = g_duoMouseSensitivity.load( std::memory_order_relaxed );
++	const float scale = duoScale > 0.0f ? duoScale : g_mouseSensitivity;
++	dx *= scale;
++	dy *= scale;
+ 
+ 	wlserver_perform_rel_pointer_motion( dx, dy );
+ 

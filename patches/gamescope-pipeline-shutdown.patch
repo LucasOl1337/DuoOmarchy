@@ -1,0 +1,52 @@
+diff --git i/src/main.cpp w/src/main.cpp
+index 9fc54f0d..e48db893 100644
+--- i/src/main.cpp
++++ w/src/main.cpp
+@@ -705,7 +722,7 @@ char **g_argv;
+ 
+ extern char **environ;
+ 
+-int main(int argc, char **argv)
++static int runGamescope(int argc, char **argv)
+ {
+ 	g_argc = argc;
+ 	g_argv = argv;
+@@ -1092,6 +1128,18 @@ int main(int argc, char **argv)
+ 
+ 	gamescope::Process::KillAllChildren( getpid(), SIGTERM );
+ 	gamescope::Process::WaitForAllChildren();
++	return 0;
++}
++
++int main(int argc, char **argv)
++{
++	const int status = runGamescope(argc, argv);
++	g_device.stopPipelinePrecompile();
++
++	// Local objects and children have shut down. Avoid static Vulkan wrappers
++	// calling into the NVIDIA driver after its own exit handlers run.
++	std::fflush(nullptr);
++	_exit(status);
+ }
+ 
+ static void steamCompMgrThreadRun(int argc, char **argv)
+diff --git i/src/rendervulkan.hpp w/src/rendervulkan.hpp
+index b6749d4e..8be1d64b 100644
+--- i/src/rendervulkan.hpp
++++ w/src/rendervulkan.hpp
+@@ -769,6 +769,15 @@ class CVulkanDevice
+ {
+ public:
+ 	bool BInit(VkInstance instance, VkSurfaceKHR surface);
++	void stopPipelinePrecompile()
++	{
++		if (m_pipelineThread.joinable())
++		{
++			m_pipelineThread.request_stop();
++			m_pipelineThread.join();
++		}
++	}
++
+ 
+ 	VkSampler sampler(SamplerState key);
+ 	VkPipeline pipeline(ShaderType type, uint32_t layerCount = 1, uint32_t ycbcrMask = 0, uint32_t blur_layers = 0, uint32_t colorspace_mask = 0, uint32_t output_eotf = EOTF_Gamma22, bool itm_enable = false);

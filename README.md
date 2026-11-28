@@ -42,7 +42,7 @@ Abra **DuoOmarchy — Gerenciador** no menu do Omarchy, ou execute:
 duoomarchy manager
 ```
 
-O painel compacto concentra **Jogar**, **Trabalhar**, **Encerrar**, **Mostrar estação** e as ações rápidas. **Configurar tudo** abre quatro abas para comparar os dois perfis e escolher nomes, monitores, workspaces, reserva persistente, teclados, mouses, DPI, controles, entradas extras, áudio, microfone, volumes, FPS, resolução interna, escala, filtro, GPU e backend. O controle usa um socket local dentro da sessão; não precisa automatizar seu mouse, abrir portas de rede ou solicitar `sudo` a cada botão.
+O painel compacto concentra **Jogar**, **Trabalhar**, **Encerrar**, **Mostrar estação** e as ações rápidas. **Configurar tudo** abre o mesmo menu de terminal de `duoomarchy configurar`. Escolha um perfil com as setas, abra uma opção com Enter e volte com Esc. O controle da segunda estação usa um socket local.
 
 No modo trabalho, a segunda pessoa recebe uma sessão do Omarchy: shell oficial, barra, wallpaper, lista de aplicativos, menus, tema e atalhos padrão. As configurações dela ficam na home privada. A interface de configuração dos kits fica em `duoomarchy configurar`.
 

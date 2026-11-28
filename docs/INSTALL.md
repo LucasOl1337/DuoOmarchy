@@ -36,7 +36,9 @@ duoomarchy devices
 duoomarchy configurar
 ```
 
-Escolha nome, monitor, workspace, reserva persistente, teclado, mouse, DPI físico e desejado, controle, entradas extras, saída, microfone, volumes, renderização e opções de trabalho de cada pessoa. O primeiro kit é usado para validação contra sobreposição e **nunca é capturado**. Use os caminhos estáveis `/dev/input/by-id/…` sempre que existirem. Os workspaces externos precisam ser distintos e ficar na faixa humana 1–5; 6–11 continuam reservados às bancadas de agentes.
+Use as setas, Enter e Esc no terminal. Cada perfil oferece áudio e microfone, periféricos e DPI, tela e desempenho. Saída, microfone, volume, ganho e mudo podem ser ajustados durante a sessão. Volume, ganho e mudo valem para todos que usam o mesmo dispositivo de áudio. O Gamescope atualizado também aplica a sensibilidade da segunda estação na hora. A distribuição física dos kits e as opções de vídeo entram na próxima sessão.
+
+Use os caminhos estáveis `/dev/input/by-id/…` sempre que existirem. O Duo captura apenas o segundo kit e reserva a tela dele em um workspace próprio. O monitor volta ao Station quando a sessão termina.
 
 Na estação isolada, a saída e o microfone escolhidos são passados à sessão; “Padrão / escolher no Sonora” herda o mixer do desktop. A estação principal continua sendo uma sessão Omarchy normal, então o Sonora pode ajustar seus aplicativos ao vivo. Para GPUs múltiplas, edite os campos opcionais `gpu` (`vendor:device`, como mostrado por `lspci -nn`) e `gpu_name` (nome Vulkan exato) do segundo jogador em `~/.config/duoomarchy/config.json`.
 
@@ -85,3 +87,10 @@ Com a estação encerrada, execute `python scripts/update-local.py`. A atualiza�
 Os harnesses reutilizam os binários instalados e as configs do PC: Codex, Claude Code, Grok, Hermes, Pi, Oh My Pi, OpenCode, Cursor Agent, Devin, jcode e Antigravity, quando presentes. Os wrappers da estação liberam as permissões de execução nos comandos que oferecem esse modo. Pi e jcode mantêm seu modelo nativo e as configurações existentes. Históricos, bancos de sessão e processos continuam na home privada. Os arquivos de configuração e autenticação são montados somente para leitura; o banco de autenticação do Oh My Pi recebe uma cópia inicial privada, porque precisa aceitar escritas do SQLite.
 
 O launcher inclui cada harness disponível e **Maestri**. `maestri-abrir` reutiliza o bundle instalado, com perfil Electron, canvas, daemon, terminais e sockets próprios. A licença existente é acessível, sem compartilhar o perfil do navegador do app. Os presets de agentes são inicializados como no Maestri principal; não são importados canvases, workspaces nem terminais ativos. SSH e remote companion começam desligados, a porta reservada é 7434 e a instalação de CLI em hosts remotos fica desligada. `maestri` no terminal aponta apenas para a CLI da instância desta estação.
+
+### Duas contas no CS2
+
+- Use a Steam normal no monitor principal. `duoomarchy login` abre a Steam privada da segunda pessoa. Com as duas contas autenticadas e o jogo instalado nos dois perfis, `duoomarchy cs2` abre o jogo nos dois. Na instalação legada, use `jogarduo login` e `jogarduo cs2`.
+- Se o CS2 travar a mira apesar de o mouse responder nos menus, experimente `"cs2_wayland": true` em `players[1]` no arquivo de configuração. Reabra a estação e use `duoomarchy cs2`. O jogo usa Wayland nativo em janela sem borda dentro do Gamescope, que continua em tela cheia no monitor secundário.
+- O campo opcional `steam_network_uid` em `players[1]` habilita uma rede separada para a Steam secundária em instalações que precisem separar o IPC das duas contas. Este modo requer o executável `pasta`, do pacote `passt`, e um UID distinto do usuário do desktop.
+- Para um receptor USB que desconecta brevemente ao trocar de modo, `reconnect_devices` pode listar os caminhos correspondentes em `/dev/input/by-path`. O Gamescope tenta reabrir o mesmo dispositivo nessas portas.

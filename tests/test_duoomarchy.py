@@ -48,14 +48,12 @@ sys.exit(session.main())
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertTrue((data/'player2/.duo-profile.lock').is_file())
 
-    def test_login_unit_receives_the_same_profile_paths(self):
-        def run(args,*_):
-            return subprocess.CompletedProcess(args,0,'inactive\n','')
-        with patch.object(duo,'active',return_value=False),patch.object(duo,'config',return_value=config()),patch.object(duo,'monitors',return_value=[{'name':'DP-2','width':1920,'height':1080}]),patch.object(duo,'write_rules'),patch.object(duo,'run',side_effect=run) as launch:
+    def test_login_uses_the_same_isolated_session_as_game_mode(self):
+        with patch.object(duo,'start') as start:
             duo.login(2)
-        args=launch.call_args.args[0]
-        self.assertIn('DUOOMARCHY_DATA='+str(duo.BASE),args)
-        self.assertIn('DUOOMARCHY_CONFIG='+str(duo.CONFIG),args)
+            start.assert_called_once_with('game')
+            with self.assertRaisesRegex(ValueError,'Steam normal'):
+                duo.login(1)
 
     def test_legacy_update_installs_the_game_wrapper(self):
         updater=module('updater',ROOT/'scripts/update-local.py')
@@ -231,14 +229,14 @@ sys.exit(session.main())
 
     def test_window_rule_matches_only_the_station(self):
         import re
-        rule=duo.rule(config()['players'][1],2,{'activeWorkspace':{'id':2}})
+        rule=duo.rule(config()['players'][1])
         value=json.loads(re.search(r'class=("(?:[^"\\]|\\.)*")',rule).group(1))
         self.assertRegex(duo.APP_PREFIX+'.player2',value)
         self.assertIsNone(re.search(value,duo.APP_PREFIX+'Xplayer2'))
         self.assertIsNone(re.search(value,duo.APP_PREFIX+'.player1'))
 
     def test_station_fullscreen_targets_only_its_window(self):
-        station={'class':duo.APP_PREFIX+'.player2','address':'0xabc','workspace':{'id':2},'monitor':1,'fullscreen':0,'fullscreenClient':0}
+        station={'class':duo.APP_PREFIX+'.player2','address':'0xabc','workspace':{'name':'jogarduo-player2'},'monitor':1,'fullscreen':0,'fullscreenClient':0}
         human={'class':'brave','address':'0xdef','fullscreen':0}
         p=duo.normalize_config(config())['players'][1];p['workspace_locked']=True
         result=subprocess.CompletedProcess([],0,json.dumps([human,station]),'')
@@ -268,6 +266,18 @@ sys.exit(session.main())
             cmd=launch.call_args.args[0]
             self.assertTrue(any(x.startswith('--user-data-dir=') and 'duoomarchy-browser' in x for x in cmd))
             self.assertFalse(any('remote-debugging' in x for x in cmd))
+
+    def test_cs2_wayland_launch_uses_borderless_with_or_without_fixed_resolution(self):
+        control=module('control_cs2',ROOT/'src/session-control.py')
+        for resolution in ('native', '1920x1080'):
+            with self.subTest(resolution=resolution), patch.object(control,'launch') as launch:
+                with patch.dict(control.os.environ, {'JOGARDUO_CS2_WAYLAND':'1', 'JOGARDUO_RESOLUTION':resolution}):
+                    self.assertTrue(control.dispatch('cs2')['ok'])
+                cmd=launch.call_args.args[0]
+                self.assertEqual(cmd[-2:], ['-windowed', '-noborder'])
+                self.assertNotIn('-fullscreen', cmd)
+                if resolution != 'native':
+                    self.assertEqual(cmd[cmd.index('-w'):cmd.index('-w')+4], ['-w', '1920', '-h', '1080'])
 
     def test_close_steam_keeps_control_service_alive(self):
         control=module('control_steam',ROOT/'src/session-control.py')
@@ -303,18 +313,33 @@ sys.exit(session.main())
         with patch.object(duo,'held_devices',return_value=['same']):
             with self.assertRaisesRegex(ValueError,'compartilham'):duo.validate(config())
 
+    def test_usb_and_receiver_interfaces_of_a_known_keyboard_share_the_kit(self):
+        wired='/test/keyboard-usb'
+        wireless='/test/keyboard-wireless'
+        mouse='/test/mouse'
+        profile={'name':'P2','keyboard':wired,'mouse':mouse,'keyboard_alternates':{wired:[wireless]}}
+        inventory=[{'real':path,'kind':kind,'usable':True,'phys':f'usb-{index}/input0'}
+                   for index,(path,kind) in enumerate(((wired,'keyboard'),(wireless,'keyboard'),(mouse,'mouse')))]
+        with patch.object(duo,'devices',return_value=inventory):
+            self.assertEqual(duo.held_devices(profile),sorted((wired,wireless,mouse)))
+        with patch.object(duo,'devices',return_value=inventory[1:]):
+            self.assertEqual(duo.held_devices(profile),sorted((wireless,mouse)))
+
     def test_only_second_kit_is_ever_captured(self):
-        c=config();launched=[];commands=[];environments=[]
-        ms={p['monitor']:{'width':2560,'height':1440} for p in c['players']}
+        c=duo.normalize_config(config());launched=[];commands=[];environments=[]
+        ms={p['monitor']:{'name':p['monitor'],'width':2560,'height':1440,'scale':1,'x':-20000,'y':0,'activeWorkspace':{'id':1}} for p in c['players']}
         class Proc:
             pid=99999999
             def __init__(self):self.calls=0
             def poll(self):
-                self.calls+=1;return None if self.calls<=34 else 0
+                self.calls+=1;return None if self.calls<=3 else 0
             def wait(self,**kw):return 0
         def launch(cmd,**kw):launched.append(cmd);environments.append(kw['env']);return Proc()
-        def run(args,*a,**kw):commands.append(args);return subprocess.CompletedProcess(args,0,'100\n','')
-        with tempfile.TemporaryDirectory() as td,patch.object(duo,'RUN',Path(td)/'run'),patch.object(duo,'RUNTIME',Path(td)),patch.object(duo,'BASE',Path(td)),patch.object(duo,'config',return_value=c),patch.object(duo,'validate',return_value=([['PRIMARY'],['SECOND']],ms)),patch.object(duo,'write_rules'),patch.object(duo,'run',side_effect=run),patch.object(duo.subprocess,'Popen',side_effect=launch),patch.object(duo.time,'sleep'),patch.object(duo,'tune_background_compilers'),patch.object(duo.signal,'signal'),patch.dict(duo.os.environ,{'PULSE_SINK':'old-output','PULSE_SOURCE':'old-input'}):
+        def run(args,*a,**kw):
+            commands.append(args)
+            stdout = '[]' if args[:3] == ['pactl', '--format=json', 'list'] else '100\n'
+            return subprocess.CompletedProcess(args, 0, stdout, '')
+        with tempfile.TemporaryDirectory() as td,patch.object(duo,'RUN',Path(td)/'run'),patch.object(duo,'RUNTIME',Path(td)),patch.object(duo,'BASE',Path(td)),patch.object(duo,'config',return_value=c),patch.object(duo,'validate',return_value=([['PRIMARY'],['SECOND']],ms)),patch.object(duo,'write_rules'),patch.object(duo,'monitors',return_value=list(ms.values())),patch.object(duo,'station_window',return_value={'window':True}),patch.object(duo,'session_ready',return_value=True),patch.object(duo,'keep_station_reserved'),patch.object(duo,'secondary_audio',return_value='b'),patch.object(duo,'restore'),patch.object(duo,'run',side_effect=run),patch.object(duo.subprocess,'Popen',side_effect=launch),patch.object(duo.time,'sleep'),patch.object(duo,'tune_background_compilers'),patch.object(duo.signal,'signal'),patch.dict(duo.os.environ,{'PULSE_SINK':'old-output','PULSE_SOURCE':'old-input'}):
             (Path(td)/'logs').mkdir();duo.serve()
         self.assertEqual(len(launched),1)
         self.assertIn('SECOND',launched[0]);self.assertNotIn('PRIMARY',launched[0])
@@ -325,15 +350,46 @@ sys.exit(session.main())
         self.assertEqual(environments[0]['PULSE_SINK'],'b')
         self.assertEqual(environments[0]['PULSE_SOURCE'],'b-input')
 
-    def test_agent_workspaces_are_rejected(self):
-        c=config();c['players'][1]['workspace']=6
-        with patch.object(duo,'held_devices',side_effect=[['PRIMARY'],['SECOND']]):
-            with self.assertRaisesRegex(ValueError,'entre 1 e 5'):duo.validate(c,display=False,profiles=False)
+    def test_only_secondary_streams_move_to_the_secondary_sink(self):
+        streams = [
+            {'index': 3, 'sink': 1, 'properties': {'duoomarchy.session': 'player2'}},
+            {'index': 4, 'sink': 1, 'properties': {}},
+            {'index': 5, 'sink': 2, 'properties': {'duoomarchy.session': 'player2'}},
+        ]
+        sinks = [{'index': 2, 'name': 'samsung'}]
+        with patch.object(duo, 'audio_nodes', side_effect=[streams, sinks]), patch.object(duo, 'run') as run:
+            duo.route_secondary_audio('samsung')
+        run.assert_called_once_with(['pactl', 'move-sink-input', '3', 'samsung'], False)
 
-    def test_same_workspace_is_rejected(self):
-        c=config();c['players'][1]['workspace']=1
+    def test_live_mic_change_targets_only_the_secondary_recording_stream(self):
+        sources = [{'name': 'headset', 'index': 42}]
+        streams = [
+            {'index': 10, 'source': 1, 'properties': {'application.name': 'cs2'}},
+            {'index': 20, 'source': 1, 'properties': {'duoomarchy.session': 'player2'}},
+            {'index': 30, 'source': 42, 'properties': {'duoomarchy.session': 'player2'}},
+        ]
+        with patch.object(duo, 'audio_nodes', side_effect=[sources, streams]), patch.object(duo, 'pulse') as pulse:
+            duo.move_player_audio('source', 1, 'headset', strict=True)
+        pulse.assert_called_once_with('move-source-output', '20', 'headset', check=True)
+
+    def test_pending_headset_is_saved_without_fighting_the_legacy_audio_loop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'config.json'
+            path.write_text(json.dumps(config()))
+            state = {'phase': 'running', 'player2': {'sink': 'b'}}
+            sinks = [{'name': 'headset', 'index': 42}]
+            with patch.object(duo, 'CONFIG', path), patch.object(duo, 'audio_nodes', return_value=sinks), \
+                    patch.object(duo, 'live_state', return_value=state), patch.object(duo, 'move_player_audio') as move:
+                self.assertIn('ao abrir o Duo', duo.set_audio_device(1, 'sink', 'headset'))
+            move.assert_not_called()
+            self.assertEqual(json.loads(path.read_text())['players'][1]['sink'], 'headset')
+
+    def test_station_number_does_not_bind_the_numbered_workspace(self):
+        c=config()
+        c['players'][1]['workspace']=26
         with patch.object(duo,'held_devices',side_effect=[['PRIMARY'],['SECOND']]):
-            with self.assertRaisesRegex(ValueError,'workspaces diferentes'):duo.validate(c,display=False,profiles=False)
+            self.assertEqual(duo.validate(c,display=False,profiles=False,access=False)[0],
+                             [['PRIMARY'],['SECOND']])
 
     def test_gamescope_uses_profile_rendering_options(self):
         p=config()['players'][1]
@@ -350,13 +406,24 @@ sys.exit(session.main())
         with patch.object(duo,'held_devices',side_effect=[['PRIMARY'],['SECOND']]):
             with self.assertRaisesRegex(ValueError,'DPI desejado'):duo.validate(c,display=False,profiles=False)
 
-    def test_generated_rules_reserve_selected_workspace(self):
-        c=duo.normalize_config(config());c['players'][1]['workspace_locked']=True
-        ms={p['monitor']:{'activeWorkspace':{'id':p['workspace']}} for p in c['players']}
-        with tempfile.TemporaryDirectory() as td,patch.object(duo,'RULE_FILE',Path(td)/'rules.lua'),patch.object(duo,'run',return_value=subprocess.CompletedProcess([],0,'','')):
-            duo.write_rules(c,ms);text=(Path(td)/'rules.lua').read_text()
-        self.assertIn('workspace_rule',text);self.assertIn('persistent=true',text)
-        self.assertIn('workspace="2"',text);self.assertIn('monitor="DP-2"',text)
+    def test_generated_rules_live_only_in_the_temporary_reservation(self):
+        c=duo.normalize_config(config())
+        ms={p['monitor']:{'name':p['monitor'],'width':1920,'height':1080,'scale':1} for p in c['players']}
+        with tempfile.TemporaryDirectory() as td,patch.object(duo,'RUN',Path(td)),patch.object(duo,'run',return_value=subprocess.CompletedProcess([],0,'','')):
+            duo.write_rules(c,ms)
+            text=(Path(td)/'station-monitor.lua').read_text()
+            self.assertIn('workspace="name:jogarduo-player2"',text)
+            self.assertIn('monitor="DP-2"',text)
+            self.assertNotIn('workspace="2"',text)
+            duo.restore()
+            self.assertFalse((Path(td)/'station-monitor.lua').exists())
+
+    def test_released_output_returns_to_current_station(self):
+        status={'station':8,'workspaceMap':{'outputs':['HDMI-A-1','DP-1','DP-3']}}
+        with patch.object(duo,'run',return_value=subprocess.CompletedProcess([],0,json.dumps(status),'')):
+            self.assertEqual(duo.station_return_workspace('HDMI-A-1',1),22)
+            self.assertEqual(duo.station_return_workspace('DP-3',1),24)
+            self.assertEqual(duo.station_return_workspace('eDP-1',3),3)
 
     def test_audio_configuration_is_not_required_or_validated(self):
         for legacy in (False,True):
@@ -409,7 +476,8 @@ sys.exit(session.main())
 
     def test_private_home_and_ipc_without_physical_input(self):
         cmd=session.command(Path('/private/player2'),Path('/run/user/2345'),{})
-        self.assertIn('--unshare-ipc',cmd);self.assertIn('--unshare-pid',cmd)
+        self.assertIn('--unshare-ipc', cmd)
+        self.assertIn('--unshare-pid', cmd)
         self.assertIn('/private/player2',cmd)
         self.assertIn('/dev/input',cmd);self.assertEqual(cmd[cmd.index('/dev/input')-1],'--tmpfs')
         self.assertIn('/run/user/2345/pulse/native',cmd)
@@ -424,6 +492,7 @@ sys.exit(session.main())
             (host/'.local/share/mise').mkdir(parents=True)
             with patch.object(session,'HOME',host):
                 cmd=session.command(Path('/private/player2'),runtime,{'GAMESCOPE_WAYLAND_DISPLAY':'gamescope-7'},work=True)
+        self.assertIn('--unshare-pid', cmd)
         self.assertEqual(cmd[cmd.index('WAYLAND_DISPLAY')+1],'gamescope-7')
         self.assertNotIn('WLR_BACKENDS',cmd)
         self.assertIn(str(host/'Compartilhado'),cmd)
@@ -438,5 +507,26 @@ sys.exit(session.main())
             data={'UserLocalConfigStore':{'Software':{'Valve':{'Steam':{'apps':{'2357570':{'LaunchOptions':'custom %command%'}}}}}}}
             with p.open('w') as f:vdf.dump(data,f)
             before=p.read_text();session.install_launch_options(home);self.assertEqual(before,p.read_text())
+
+    def test_cs2_wayland_options_are_idempotent_and_reversible(self):
+        import vdf
+        with tempfile.TemporaryDirectory() as td:
+            home=Path(td)
+            path=home/'.local/share/Steam/userdata/123/config/localconfig.vdf'
+            path.parent.mkdir(parents=True)
+            apps={'730': {'LaunchOptions': '%command% -nojoy'}, '2357570': {'LaunchOptions': 'custom %command%'}}
+            keys=('UserLocalConfigStore', 'Software', 'Valve', 'Steam', 'apps')
+            data=apps
+            for key in reversed(keys):
+                data={key: data}
+            path.write_text(vdf.dumps(data))
+            for enabled in (True, True, False):
+                session.install_launch_options(home, cs2_wayland=enabled)
+                stored=vdf.loads(path.read_text())
+                for key in keys:
+                    stored=stored[key]
+                prefix=session.CS2_WAYLAND_LAUNCH if enabled else ''
+                self.assertEqual(stored['730']['LaunchOptions'], prefix+'%command% -nojoy')
+                self.assertEqual(stored['2357570']['LaunchOptions'], 'custom %command%')
 
 if __name__=='__main__':unittest.main()

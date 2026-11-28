@@ -148,7 +148,11 @@ MemoryLow=20G
 ''')
     hypr=home/'.config/hypr/hyprland.lua'
     module=home/'.config/hypr/duoomarchy.lua'
-    if not module.exists():module.write_text('-- DuoOmarchy writes rules for its own window when activated.\n')
+    loader=ROOT/'data/station-loader.lua'
+    if module.is_file() and module.read_bytes()!=loader.read_bytes():
+        backup=module.with_suffix('.lua.before-station-reservation')
+        if not backup.exists():shutil.copy2(module,backup)
+    shutil.copy2(loader,module)
     include='require("hypr.duoomarchy")'
     if hypr.exists():
         text=hypr.read_text()

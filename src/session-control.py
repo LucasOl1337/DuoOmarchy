@@ -35,6 +35,20 @@ def dispatch(action):
         launch(['/usr/bin/steam','-desktop','-language','brazilian','-nochatui','-nofriendsui'])
     elif action=='steam_close':
         launch(['/usr/bin/steam','-shutdown'])
+    elif action=='cs2_install':
+        launch(['/usr/bin/steam','steam://install/730'])
+    elif action=='cs2':
+        command = ['/usr/bin/steam', '-applaunch', '730', '+fps_max', os.environ.get('JOGARDUO_FPS', '144')]
+        resolution = os.environ.get('JOGARDUO_RESOLUTION', 'native')
+        native_wayland = os.environ.get('JOGARDUO_CS2_WAYLAND') == '1'
+        if resolution != 'native':
+            width, height = resolution.split('x')
+            command.extend(['-w', width, '-h', height])
+        if native_wayland:
+            command.extend(['-windowed', '-noborder'])
+        elif resolution != 'native':
+            command.append('-fullscreen')
+        launch(command)
     elif action=='overwatch':
         launch(['/usr/bin/steam','-applaunch','2357570'])
     elif action=='browser_open':

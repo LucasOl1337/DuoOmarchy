@@ -20,7 +20,7 @@ BG, PANEL, FIELD, TEXT, MUTED, ACCENT = '#0f1722', '#172231', '#213247', '#edf5f
 
 
 def run(args):
-    result = subprocess.run(args, capture_output=True, text=True, timeout=45)
+    result = subprocess.run(args, capture_output=True, text=True, timeout=75)
     if result.returncode: raise RuntimeError(result.stderr.strip() or result.stdout.strip() or 'Comando falhou')
     return result.stdout.strip()
 
@@ -80,7 +80,7 @@ class Manager:
         actions = ttk.Frame(main, style='Panel.TFrame', padding=(12, 10)); actions.pack(fill='both', expand=True)
         ttk.Label(actions, text='AÇÕES RÁPIDAS', style='Panel.TLabel', foreground=MUTED, font=('sans', 9, 'bold')).pack(anchor='w', pady=(0, 7))
         grid = ttk.Frame(actions, style='Panel.TFrame'); grid.pack(fill='x')
-        items = (('Steam', 'steam_open'), ('Overwatch', 'overwatch'), ('Navegador', 'browser_open'), ('Terminal', 'terminal'), ('Arquivos', 'files'), ('Codex', 'codex'), ('Claude', 'claude'))
+        items = (('Steam', 'steam_open'), ('Counter-Strike 2', 'cs2'), ('Overwatch', 'overwatch'), ('Navegador', 'browser_open'), ('Terminal', 'terminal'), ('Arquivos', 'files'), ('Codex', 'codex'), ('Claude', 'claude'))
         for index, (label, action) in enumerate(items):
             ttk.Button(grid, text=label, command=lambda a=action: self.app(a)).grid(row=index//4, column=index%4, sticky='ew', padx=3, pady=3)
         for col in range(4): grid.columnconfigure(col, weight=1)
@@ -108,9 +108,11 @@ class Manager:
             self.job(lambda: run([CONTROL, 'off']))
 
     def configure(self):
-        if subprocess.run(['systemctl', '--user', 'is-active', '--quiet', SERVICE]).returncode == 0:
-            self.message.set('A configuração pode ser consultada agora, mas só é salva com a estação desligada.')
-        subprocess.Popen([CONTROL, 'configurar'], env=os.environ.copy())
+        self.job(lambda: self.open_configurator())
+
+    def open_configurator(self):
+        subprocess.Popen(['omarchy-launch-tui', CONTROL, 'configurar'])
+        return 'Configuração aberta no terminal.'
 
     def refresh(self):
         try:
@@ -120,7 +122,7 @@ class Manager:
             mode = {'game': 'JOGO', 'work': 'TRABALHO'}.get(state.get('mode'), '')
             self.status.set(('● ATIVA · '+mode) if active else '○ DESLIGADA')
             self.status_label.configure(foreground=ACCENT if active else MUTED)
-            p = json.loads(CONFIG.read_text())['players'][1]; locked = 'fixo' if p.get('workspace_locked', True) else 'livre'
+            p = json.loads(CONFIG.read_text())['players'][1]
             self.person.set(p.get('name', 'Segunda estação'))
             self.details.set(f"{p.get('monitor','?')}  ·  kit exclusivo  ·  workspaces internos 1–{p.get('internal_workspaces',9)}")
         except Exception:

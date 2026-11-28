@@ -1,0 +1,25 @@
+diff --git a/src/Backends/WaylandBackend.cpp b/src/Backends/WaylandBackend.cpp
+--- a/src/Backends/WaylandBackend.cpp
++++ b/src/Backends/WaylandBackend.cpp
+@@ -2091,7 +2091,8 @@
+             return false;
+         }
+ 
+-        if ( !m_InputThread.Init( this ) )
++        // Exclusive input bypasses the host Wayland input queue.
++        if ( (!g_bKeyboardDisabled || !g_bMouseDisabled) && !m_InputThread.Init( this ) )
+         {
+             xdg_log.errorf( "Failed to initialize input thread" );
+             return false;
+@@ -2776,10 +2777,9 @@
+ 
+     CWaylandInputThread::~CWaylandInputThread()
+     {
++        m_Waiter.Shutdown();
+         m_bInitted = true;
+         m_bInitted.notify_all();
+-
+-        m_Waiter.Shutdown();
+         m_Thread.join();
+     }
+ 

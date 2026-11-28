@@ -27,7 +27,6 @@ def update(home):
     source=source.replace("'DUOOMARCHY_RUNTIME','duoomarchy'","'DUOOMARCHY_RUNTIME','jogarduo'")
     source=source.replace("'DUOOMARCHY_SERVICE','duoomarchy.service'","'DUOOMARCHY_SERVICE','jogarduo.service'")
     source=source.replace("'DUOOMARCHY_APP_ID','duoomarchy'","'DUOOMARCHY_APP_ID','jogarduo'")
-    source=source.replace("HOME/'.config/hypr/duoomarchy.lua'","HOME/'.config/hypr/jogarduo.lua'")
     (data/'jogarduo.py').write_text(source);(data/'jogarduo.py').chmod(0o755)
     for name in ('session.py','manager.py','configurator.py','work_tools.py'):
         source=(ROOT/'src'/name).read_text()
@@ -40,6 +39,10 @@ def update(home):
     wrapper.parent.mkdir(parents=True,exist_ok=True)
     shutil.copy2(ROOT/'src/overwatch.py',wrapper);wrapper.chmod(0o755)
     installer.install_work_profile(data,home)
+    shellrules=home/'.config/hypr/jogarduo.lua'
+    shellrules.parent.mkdir(parents=True,exist_ok=True)
+    if shellrules.is_file():shutil.copy2(shellrules,backup/'jogarduo.lua')
+    shellrules.write_text((ROOT/'data/station-loader.lua').read_text().replace('/duoomarchy/', '/jogarduo/'))
     print('Atualizado; perfis e configuração preservados. Backup:',backup)
 
 if __name__=='__main__':update(Path.home())

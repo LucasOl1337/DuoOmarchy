@@ -1,11 +1,13 @@
 #!/usr/bin/python3
 """Private Steam home and IPC; not a security boundary between hostile users."""
+from contextlib import nullcontext
 import fcntl
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import vdf
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -51,20 +53,43 @@ def share_machine_skills(private_home, host_home):
                 link.unlink()
     return linked
 
-def command(home, runtime, env, work=False):
-    private_runtime = Path(f'/run/user/{os.getuid()}')
+def write_mapped_identity(directory, session_uid):
+    for filename, host_id in (('passwd', os.getuid()), ('group', os.getgid())):
+        lines = []
+        for line in (Path('/etc') / filename).read_text().splitlines():
+            fields = line.split(':')
+            if len(fields) > 3 and fields[2] == str(host_id):
+                fields[2] = str(session_uid)
+                if filename == 'passwd':
+                    fields[3] = str(session_uid)
+            lines.append(':'.join(fields))
+        (directory / filename).write_text('\n'.join(lines) + '\n')
+
+
+def command(home, runtime, env, work=False, identity=None, cs2_wayland=False):
+    private_uid = identity[0] if identity else os.getuid()
+    private_runtime = Path(f'/run/user/{private_uid}')
     args = ['bwrap', '--die-with-parent', '--unshare-pid', '--unshare-ipc', '--unshare-uts',
             '--hostname', 'duoomarchy-player2', '--dev-bind', '/', '/', '--proc', '/proc',
             '--tmpfs', '/tmp',
             '--tmpfs', '/dev/shm', '--tmpfs', '/dev/input', '--bind', str(home), str(HOME),
             '--tmpfs', '/run', '--dir', str(private_runtime / 'pulse'),
             '--bind', str(runtime / 'pulse/native'), str(private_runtime / 'pulse/native')]
-    # The network namespace is shared. Preserve the resolver behind the host's
-    # /etc/resolv.conf symlink and the system bus used for network status.
+    if identity:
+        uid, directory = identity
+        args += [
+            '--unshare-user', '--uid', str(uid), '--gid', str(uid),
+            '--ro-bind', str(directory / 'passwd'), '/etc/passwd',
+            '--ro-bind', str(directory / 'group'), '/etc/group',
+        ]
+    # Preserve the resolver behind the host's /etc/resolv.conf symlink.
     resolver = Path('/etc/resolv.conf').resolve()
     if resolver.is_file():
         if resolver.is_relative_to('/run'):
             args += ['--ro-bind', str(resolver.parent), str(resolver.parent)]
+            upstream = resolver.with_name('resolv.conf')
+            if identity and resolver.name == 'stub-resolv.conf' and upstream.is_file():
+                args += ['--ro-bind', str(upstream), str(resolver)]
         else:
             args += ['--ro-bind', str(resolver), '/etc/resolv.conf']
     system_bus = Path('/run/dbus/system_bus_socket')
@@ -75,18 +100,21 @@ def command(home, runtime, env, work=False):
               'PULSE_SERVER': f'unix:{private_runtime}/pulse/native',
               'PATH': f'{HOME}/.local/bin:/usr/share/omarchy/bin:{HOME}/.local/share/duoomarchy-host-bin:{HOME}/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin',
               'XDG_STATE_HOME': str(HOME / '.local/state'), 'OMARCHY_PATH': '/usr/share/omarchy',
-              'ENABLE_GAMESCOPE_WSI': '0', 'PULSE_PROP': 'duoomarchy.session=player2', 'DXVK_MAX_COMPILER_THREADS': '2'}
+              'ENABLE_GAMESCOPE_WSI': '0', 'JOGARDUO_FPS': env.get('JOGARDUO_FPS', '144'), 'PULSE_PROP': 'duoomarchy.session=player2', 'DXVK_MAX_COMPILER_THREADS': '2'}
+    if cs2_wayland:
+        values['JOGARDUO_CS2_WAYLAND']='1'
     for key in ('PULSE_SINK','PULSE_SOURCE'):
         if env.get(key):values[key]=env[key]
     if not work:
         args += ['--bind', '/tmp/.X11-unix', '/tmp/.X11-unix']
-    if work:
+    if work or cs2_wayland:
         socket_name=env.get('GAMESCOPE_WAYLAND_DISPLAY', '')
-        socket_path=runtime/socket_name if socket_name else None
+        socket_path=runtime/socket_name if socket_name.startswith('gamescope-') and Path(socket_name).name==socket_name else None
         if not socket_path or not socket_path.exists():
             raise ValueError('Socket Wayland da estação ausente; não usar o desktop principal.')
         args += ['--bind',str(socket_path),str(private_runtime/socket_name)]
         values['WAYLAND_DISPLAY']=socket_name
+    if work:
         args += ['--bind',str(HOME),str(HOME/'Compartilhado')]
         for relative in SHARED_PATHS:
             source=HOME/relative
@@ -126,22 +154,43 @@ def command(home, runtime, env, work=False):
     for key in ('DBUS_SESSION_BUS_ADDRESS', 'WAYLAND_DISPLAY', 'XAUTHORITY',
                 'HYPRLAND_INSTANCE_SIGNATURE', 'GAMESCOPE_WAYLAND_DISPLAY',
                 'LIBGL_ALWAYS_SOFTWARE', 'GALLIUM_DRIVER', 'VK_DRIVER_FILES', 'VK_ICD_FILENAMES'):
-        if key=='WAYLAND_DISPLAY' and work:continue
+        if key=='WAYLAND_DISPLAY' and (work or cs2_wayland):continue
         args += ['--unsetenv', key]
     args += ['--chdir', str(HOME), '--', 'dbus-run-session', '--']
     return args
 
-def install_launch_options(home):
+CS2_WAYLAND_LAUNCH = (
+    'env -u SDL_IM_MODULE -u GTK_IM_MODULE -u QT_IM_MODULE -u XMODIFIERS '
+    'SDL_VIDEO_DRIVER=wayland SDL_VIDEODRIVER=wayland SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0 '
+)
+
+
+def install_launch_options(home, cs2_wayland=False):
     # Steam is not running: our parent holds the profile lock for its whole lifetime.
     for path in (home / '.local/share/Steam/userdata').glob('*/config/localconfig.vdf'):
         with path.open() as f: data = vdf.load(f)
         node = data
-        for key in ('UserLocalConfigStore', 'Software', 'Valve', 'Steam', 'apps', '2357570'):
+        for key in ('UserLocalConfigStore', 'Software', 'Valve', 'Steam', 'apps'):
             node = node.setdefault(key, {})
+        overwatch = node.setdefault('2357570', {})
         wrapper = str(HOME / '.local/bin/duoomarchy-overwatch')
-        old = node.get('LaunchOptions', '')
-        if old.strip() and not old.startswith(wrapper + ' '): continue
-        node['LaunchOptions'] = wrapper + ' %command%'
+        old = overwatch.get('LaunchOptions', '')
+        if not old.strip() or old.startswith(wrapper + ' '):
+            overwatch['LaunchOptions'] = wrapper + ' %command%'
+        cs2 = node.get('730', {})
+        options = cs2.get('LaunchOptions', '')
+        if cs2_wayland and not options.startswith(CS2_WAYLAND_LAUNCH):
+            if '%command%' not in options:
+                options = ('%command% ' + options).rstrip()
+            node.setdefault('730', {})['LaunchOptions'] = CS2_WAYLAND_LAUNCH + options
+        elif not cs2_wayland and options.startswith(CS2_WAYLAND_LAUNCH):
+            options = options.removeprefix(CS2_WAYLAND_LAUNCH)
+            if options == '%command%':
+                cs2.pop('LaunchOptions')
+            else:
+                cs2['LaunchOptions'] = options
+        elif old.strip() and not old.startswith(wrapper + ' '):
+            continue
         tmp = path.with_suffix('.duo.tmp')
         with tmp.open('w') as f: vdf.dump(data, f, pretty=True)
         tmp.chmod(0o600)
@@ -157,16 +206,31 @@ def main():
         except BlockingIOError: sys.exit('The second Steam profile is already open.')
         work=len(sys.argv)>2 and sys.argv[2]=='work'
         if work:share_machine_skills(home, HOME)
-        if not work:install_launch_options(home)
         runtime = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
-        args = command(home, runtime, os.environ, work=work)
         config = json.loads(CONFIG.read_text())
-        gpu = config['players'][1].get('gpu_name', '')
-        if gpu:
-            pos = args.index('--')
-            args[pos:pos] = ['--setenv', 'DXVK_FILTER_DEVICE_NAME', gpu]
-        child = sys.argv[3:] if work else sys.argv[2:]
-        if not child:child=[str(HOME / '.local/bin/duoomarchy-work-desktop' if work else HOME / '.local/bin/duoomarchy-session-control')]
-        return subprocess.run(args + child).returncode
+        player = config['players'][1]
+        cs2_wayland = not work and player.get('cs2_wayland', False)
+        if not work:install_launch_options(home, cs2_wayland)
+        network_uid = None if work else player.get('steam_network_uid')
+        identity_dir = TemporaryDirectory(prefix='duoomarchy-identity-') if network_uid else nullcontext()
+        with identity_dir as directory:
+            identity = None
+            if directory is not None:
+                identity = (int(network_uid), Path(directory))
+                write_mapped_identity(identity[1], identity[0])
+            args = command(home, runtime, os.environ, work=work, identity=identity, cs2_wayland=cs2_wayland)
+            gpu = player.get('gpu_name', '')
+            if gpu:
+                pos = args.index('--')
+                args[pos:pos] = ['--setenv', 'DXVK_FILTER_DEVICE_NAME', gpu]
+            child = sys.argv[3:] if work else sys.argv[2:]
+            if not child:
+                executable = 'duoomarchy-work-desktop' if work else 'duoomarchy-session-control'
+                child = [str(HOME / '.local/bin' / executable)]
+            if identity:
+                # Keep native Steam game IPC in the network namespace of the second client.
+                args = ['pasta', '--config-net', '--no-pidns', '--no-map-gw',
+                        '-t', 'none', '-u', 'none', '-T', 'none', '-U', 'none', '--', *args]
+            return subprocess.run(args + child).returncode
 
 if __name__ == '__main__': sys.exit(main())

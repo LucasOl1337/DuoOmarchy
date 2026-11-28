@@ -1,0 +1,127 @@
+diff --git a/src/LibInputHandler.cpp b/src/LibInputHandler.cpp
+--- a/src/LibInputHandler.cpp
++++ b/src/LibInputHandler.cpp
+@@ -1,6 +1,9 @@
+ #include "LibInputHandler.h"
+ #include <bitset>
+ #include <cerrno>
++#include <chrono>
++#include <filesystem>
++#include <thread>
+ 
+ #include <cstddef>
+ #include <libinput.h>
+@@ -34,6 +37,25 @@
+ {
+     static LogScope log_input_stealer( "InputStealer" );
+     static bool inputInitialized = false;
++
++    static std::string PhysicalInputPath( const char *path, libinput_device *device )
++    {
++        int fd = open( path, O_RDONLY | O_NONBLOCK | O_CLOEXEC );
++        if ( fd < 0 )
++            return {};
++
++        input_id id{};
++        char name[256]{};
++        char physical[256]{};
++        const bool matches = ioctl( fd, EVIOCGID, &id ) == 0
++            && id.vendor == libinput_device_get_id_vendor( device )
++            && id.product == libinput_device_get_id_product( device )
++            && ioctl( fd, EVIOCGNAME( sizeof( name ) ), name ) > 0
++            && std::string_view( name ) == libinput_device_get_name( device )
++            && ioctl( fd, EVIOCGPHYS( sizeof( physical ) ), physical ) > 0;
++        close( fd );
++        return matches ? std::string( physical ) : std::string{};
++    }
+ 
+     const libinput_interface CLibInputHandler::s_LibInputInterface =
+     {
+@@ -127,13 +149,14 @@
+             }
+ 
+             
+-            for (std::string dev_path: g_libinputSelectedDevices) {
+-                if (
+-                    libinput_path_add_device(m_pLibInput, dev_path.c_str()) == NULL
+-                ) {
+-                    log_input_stealer.errorf( "Failed to create libinput device: %s", dev_path.c_str());
++            for (std::string &dev_path : g_libinputSelectedDevices) {
++                libinput_device *device = libinput_path_add_device( m_pLibInput, dev_path.c_str() );
++                if ( !device ) {
++                    log_input_stealer.errorf( "Failed to create libinput device: %s", dev_path.c_str() );
+                     return false;
+                 }
++                libinput_device_set_user_data( device, &dev_path );
++                m_physicalPaths.emplace( &dev_path, PhysicalInputPath( dev_path.c_str(), device ) );
+             }
+             // A path context is already active. Do not resume it a second time.
+             if (g_bGrabbed) {
+@@ -196,8 +219,45 @@
+             switch ( eEventType )
+             {
+                 case LIBINPUT_EVENT_DEVICE_REMOVED:
+-                    if (!g_libinputSelectedDevices.empty()) _exit(3);
++                {
++                    if ( g_libinputSelectedDevices.empty() )
++                        break;
++
++                    libinput_device *removed = libinput_event_get_device( pEvent );
++                    auto *path = static_cast<std::string *>( libinput_device_get_user_data( removed ) );
++                    libinput_device *replacement = nullptr;
++                    const auto identity = m_physicalPaths.find( path );
++                    if ( identity != m_physicalPaths.end() && !identity->second.empty() )
++                    {
++                        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds( 15 );
++                        while ( g_bRun.load() && std::chrono::steady_clock::now() < deadline )
++                        {
++                            std::error_code error;
++                            for ( std::filesystem::directory_iterator it( "/dev/input", error ), end;
++                                  !error && it != end; it.increment( error ) )
++                            {
++                                const auto &candidate = it->path();
++                                if ( !candidate.filename().string().starts_with( "event" )
++                                    || PhysicalInputPath( candidate.c_str(), removed ) != identity->second )
++                                    continue;
++
++                                replacement = libinput_path_add_device( m_pLibInput, candidate.c_str() );
++                                if ( replacement )
++                                {
++                                    libinput_device_set_user_data( replacement, path );
++                                    log_input_stealer.infof( "Reattached selected input %s at %s", libinput_device_get_name( removed ), candidate.c_str() );
++                                    break;
++                                }
++                            }
++                            if ( replacement )
++                                break;
++                            std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
++                        }
++                    }
++                    if ( !replacement && g_bRun.load() )
++                        _exit(3);
+                     break;
++                }
+                 case LIBINPUT_EVENT_POINTER_MOTION:
+                 {
+                     if (!g_bGrabbed && g_libinputSelectedDevices.size() > 0) continue; // Dont propogate inputs from virtual devices if we dont hold them.
+diff --git a/src/LibInputHandler.h b/src/LibInputHandler.h
+--- a/src/LibInputHandler.h
++++ b/src/LibInputHandler.h
+@@ -1,6 +1,9 @@
+ #pragma once
+ 
+ #include "waitable.h"
++
++#include <string>
++#include <unordered_map>
+ 
+ struct libinput_interface;
+ struct udev;
+@@ -22,6 +25,7 @@
+         udev *m_pUdev = nullptr;
+         libinput *m_pLibInput = nullptr;
+ 
++        std::unordered_map<const std::string *, std::string> m_physicalPaths;
+         double m_flScrollAccum[2]{};
+ 
+         static const libinput_interface s_LibInputInterface;
