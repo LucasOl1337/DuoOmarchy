@@ -1,0 +1,48 @@
+{
+  "product": "DuoOmarchy",
+  "version": "v0.3.0-alpha.1",
+  "date": "28 NOV 2026",
+  "eyebrow": "Destaques da atualização",
+  "sections": [
+    {
+      "category": "novidades",
+      "items": [
+        {
+          "title": "CS2 nas duas contas",
+          "benefit": "Abra o jogo nos dois perfis Steam com o monitor e o limite de FPS de cada um."
+        },
+        {
+          "title": "Configuração no terminal",
+          "benefit": "Ajuste os kits, o áudio, o DPI e a tela de cada perfil em um menu."
+        }
+      ]
+    },
+    {
+      "category": "melhorias",
+      "items": [
+        {
+          "title": "Áudio e DPI ao vivo",
+          "benefit": "Troque saída e microfone e ajuste a sensibilidade sem fechar o jogo."
+        },
+        {
+          "title": "Integração com o Station",
+          "benefit": "A segunda tela fica reservada durante o Duo e volta ao Station ao encerrar."
+        }
+      ]
+    },
+    {
+      "category": "correcoes",
+      "items": [
+        {
+          "title": "Mira do CS2",
+          "benefit": "O modo Wayland nativo é uma alternativa para a mira que trava dentro da partida."
+        },
+        {
+          "title": "Reconexão do segundo kit",
+          "benefit": "Recupere dispositivos nas portas configuradas após uma desconexão breve."
+        }
+      ]
+    }
+  ],
+  "footer": "Notas completas em https://github.com/LucasOl1337/DuoOmarchy/releases/tag/v0.3.0-alpha.1"
+}
